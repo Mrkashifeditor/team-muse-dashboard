@@ -1,0 +1,29 @@
+# Render Blueprint — Team Muse Dashboard
+# Deploy: push this folder to GitHub, then Render Dashboard -> New -> Blueprint
+# (or New -> Web Service and pick the repo; Render reads this file).
+#
+# FREE TIER WARNINGS (honest):
+# - Free web services SLEEP after ~15 min idle; first visit after sleep takes ~30-60s to wake.
+# - Free tier disk is EPHEMERAL: data/db.json is wiped on every restart/redeploy,
+#   so owner setup, team, chats and login sessions would be lost.
+# - The persistent disk below keeps data forever, but Render persistent disks
+#   require a PAID instance type (not available on the free plan).
+#   If you stay free, remove the disk block and accept data resets,
+#   or use the Oracle Cloud Always Free VPS option in DEPLOY-FREE.md.
+services:
+  - type: web
+    name: team-muse-dashboard
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      # Render sets PORT automatically; the app reads process.env.PORT.
+      - key: NODE_VERSION
+        value: "20"
+    # Persistent disk for data/ — REQUIRES PAID plan on Render.
+    # Comment out / delete this block if deploying on the free plan.
+    disk:
+      name: team-muse-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1

@@ -1,0 +1,8 @@
+{
+  "name": "team-muse-dashboard",
+  "version": "1.0.0",
+  "description": "Team Muse Dashboard - owner-only, data saves to data/db.json",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
