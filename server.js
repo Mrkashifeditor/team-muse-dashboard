@@ -19,7 +19,7 @@ function cleanMuseLink(v) {
   } catch { return DEFAULT_MUSE_LINK; }
 }
 function emptyDb() {
-  return { owner: null, sessions: [], members: [], tasks: [], chats: [], threads: [], main: { name: 'Main Muse', connected: false, status: 'idle', process: '', museLink: DEFAULT_MUSE_LINK }, mainChats: [], dispatches: [], nextNumber: 1 };
+  return { owner: null, sessions: [], memberSessions: [], otps: [], members: [], tasks: [], chats: [], threads: [], main: { name: 'Main Muse', connected: false, status: 'idle', process: '', museLink: DEFAULT_MUSE_LINK }, mainChats: [], dispatches: [], nextNumber: 1 };
 }
 function loadDb() {
   try {
@@ -30,6 +30,7 @@ function loadDb() {
     for (const m of db.members) {
       if (!m.number) m.number = ++max; else max = Math.max(max, m.number);
       m.museLink = cleanMuseLink(m.museLink); // migration: per-member Muse link
+      if (m.email === undefined) m.email = ''; // migration: OTP login email
     }
     if (!db.nextNumber || db.nextNumber <= max) db.nextNumber = max + 1;
     if (!db.main || typeof db.main !== 'object') db.main = emptyDb().main;
@@ -47,6 +48,27 @@ function saveDb() {
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 const token = () => crypto.randomBytes(24).toString('hex');
+
+// --- 20 account slots (#1..#20) hamesha maujood ---
+const SLOT_COUNT = 20;
+function newSlot(n) {
+  return {
+    id: id(), number: n, personName: '', accountName: 'Muse Account #' + n, email: '',
+    role: '', connected: false, museLink: DEFAULT_MUSE_LINK,
+    status: 'idle', process: '', token: token(), createdAt: now(), updatedAt: now()
+  };
+}
+function ensureSlots(d) {
+  if (!Array.isArray(d.members)) d.members = [];
+  if (!Array.isArray(d.memberSessions)) d.memberSessions = [];
+  if (!Array.isArray(d.otps)) d.otps = [];
+  const have = new Set(d.members.map(m => m.number));
+  for (let n = 1; n <= SLOT_COUNT; n++) if (!have.has(n)) d.members.push(newSlot(n));
+  d.members.sort((a, b) => a.number - b.number);
+  d.nextNumber = SLOT_COUNT + 1;
+}
+ensureSlots(db);
+saveDb();
 
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -81,6 +103,47 @@ function makeSession(res) {
   res.setHeader('Set-Cookie', `session=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 180}`);
 }
 
+// --- member OTP login ---
+// Code db mein sirf hash (salt+sha256) save hota hai. Owner ko dikhane ke liye
+// asal code sirf server memory mein rehta hai — restart par gayab, member dobara mangwa le.
+const pendingOtpCodes = new Map(); // memberId -> { code, expires }
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+function hashOtp(salt, code) { return crypto.createHash('sha256').update(salt + ':' + code).digest('hex'); }
+function memberSessionMember(req) {
+  const t = parseCookies(req).memberSession;
+  if (!t) return null;
+  const th = crypto.createHash('sha256').update(t).digest('hex');
+  const s = (db.memberSessions || []).find(s => s.tokenHash === th && s.expires > Date.now());
+  return s ? db.members.find(m => m.id === s.memberId) || null : null;
+}
+function makeMemberSession(res, memberId) {
+  const t = token();
+  db.memberSessions = (db.memberSessions || []).filter(s => s.expires > Date.now());
+  db.memberSessions.push({ tokenHash: crypto.createHash('sha256').update(t).digest('hex'), memberId, expires: Date.now() + 1000 * 60 * 60 * 24 * 30 });
+  saveDb();
+  res.setHeader('Set-Cookie', `memberSession=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`);
+}
+function findSlot(identifier) {
+  const s = String(identifier ?? '').trim().toLowerCase().replace(/^#/, '');
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return db.members.find(m => m.number === Number(s)) || null;
+  return db.members.find(m => (m.email || '').toLowerCase() === s) || null;
+}
+function safeMember(m) {
+  const { token: _t, ...rest } = m;
+  return rest;
+}
+function pendingOtpsForOwner() {
+  const out = [];
+  for (const [memberId, p] of pendingOtpCodes) {
+    if (p.expires <= Date.now()) { pendingOtpCodes.delete(memberId); continue; }
+    const m = db.members.find(x => x.id === memberId);
+    if (m) out.push({ memberId, number: m.number, personName: m.personName, email: m.email, code: p.code, expires: p.expires });
+  }
+  return out.sort((a, b) => a.number - b.number);
+}
+
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -103,7 +166,11 @@ async function api(req, res, url) {
 
   // --- auth (public) ---
   if (url.pathname === '/api/me' && method === 'GET') {
-    return sendJson(res, 200, { setupNeeded: !db.owner, user: sessionUser(req) });
+    const mm = memberSessionMember(req);
+    return sendJson(res, 200, {
+      setupNeeded: !db.owner, user: sessionUser(req),
+      member: mm ? { id: mm.id, number: mm.number, personName: mm.personName, accountName: mm.accountName, email: mm.email } : null
+    });
   }
   if (url.pathname === '/api/setup' && method === 'POST') {
     if (db.owner) return sendJson(res, 400, { error: 'Owner already set up. Login karein.' });
@@ -133,6 +200,117 @@ async function api(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  // --- member OTP login (public) ---
+  // OTP delivery: SMTP credentials nahi hain, is liye code owner ke dashboard par
+  // dikhta hai — owner WhatsApp waghera se member ko bhejta hai.
+  // Agar env OTP_WEBHOOK_URL set ho to {email, code, slot} wahan POST bhi hota hai
+  // (wahan se email/WhatsApp automation lag sakti hai). Koi nayi dependency nahi.
+  if (url.pathname === '/api/member/otp/request' && method === 'POST') {
+    const b = await readBody(req);
+    const m = findSlot(b.identifier ?? b.slot ?? b.email);
+    if (!m) return sendJson(res, 404, { error: 'Ye slot number / email nahi mila. Slot 1 se 20 tak hai — owner se apna number confirm karein.' });
+    const existing = (db.otps || []).find(o => o.memberId === m.id);
+    if (existing && existing.expires > Date.now() && Date.now() - existing.createdMs < 30000) {
+      return sendJson(res, 429, { error: 'Code abhi bheja gaya hai. 30 second ruk kar dobara mangwayein.' });
+    }
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString('hex');
+    db.otps = (db.otps || []).filter(o => o.memberId !== m.id && o.expires > Date.now());
+    db.otps.push({ memberId: m.id, salt, codeHash: hashOtp(salt, code), expires: Date.now() + OTP_TTL_MS, attempts: 0, createdMs: Date.now() });
+    pendingOtpCodes.set(m.id, { code, expires: Date.now() + OTP_TTL_MS });
+    saveDb();
+    if (process.env.OTP_WEBHOOK_URL) {
+      fetch(process.env.OTP_WEBHOOK_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: m.email || '', code, slot: m.number, personName: m.personName })
+      }).catch(() => {});
+    }
+    return sendJson(res, 200, { ok: true, slot: m.number, message: 'OTP ban gaya hai — code owner ke dashboard par dikh raha hai, owner aapko WhatsApp par bhejega. Code 10 minute valid hai.' });
+  }
+  if (url.pathname === '/api/member/otp/verify' && method === 'POST') {
+    const b = await readBody(req);
+    const m = findSlot(b.identifier ?? b.slot ?? b.email);
+    if (!m) return sendJson(res, 404, { error: 'Ye slot number / email nahi mila.' });
+    const otp = (db.otps || []).find(o => o.memberId === m.id);
+    if (!otp || otp.expires <= Date.now()) {
+      db.otps = (db.otps || []).filter(o => o.memberId !== m.id);
+      pendingOtpCodes.delete(m.id); saveDb();
+      return sendJson(res, 401, { error: 'Code expire ho gaya ya maujood nahi. Naya OTP mangwayein.' });
+    }
+    const given = hashOtp(otp.salt, String(b.code || '').trim());
+    const match = crypto.timingSafeEqual(Buffer.from(given), Buffer.from(otp.codeHash));
+    if (!match) {
+      otp.attempts = (otp.attempts || 0) + 1;
+      if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+        db.otps = db.otps.filter(o => o.memberId !== m.id);
+        pendingOtpCodes.delete(m.id); saveDb();
+        return sendJson(res, 429, { error: 'Bohat zyada ghalat koshishen — code band kar diya gaya. Naya OTP mangwayein.' });
+      }
+      saveDb();
+      return sendJson(res, 401, { error: 'Code ghalat hai. Dobara check karke likhein.' });
+    }
+    db.otps = db.otps.filter(o => o.memberId !== m.id);
+    pendingOtpCodes.delete(m.id);
+    m.connected = true; m.updatedAt = now();
+    makeMemberSession(res, m.id); saveDb();
+    return sendJson(res, 200, { ok: true, member: { id: m.id, number: m.number, personName: m.personName, accountName: m.accountName } });
+  }
+  if (url.pathname === '/api/member/logout' && method === 'POST') {
+    const t = parseCookies(req).memberSession;
+    if (t) {
+      const th = crypto.createHash('sha256').update(t).digest('hex');
+      db.memberSessions = (db.memberSessions || []).filter(s => s.tokenHash !== th); saveDb();
+    }
+    res.setHeader('Set-Cookie', 'memberSession=; HttpOnly; Path=/; Max-Age=0');
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // --- member-only area (OTP session; dusre members/owner controls nahi dikhte) ---
+  if (url.pathname.startsWith('/api/member/')) {
+    const me = memberSessionMember(req);
+    if (!me) return sendJson(res, 401, { error: 'Member login zaroori hai. OTP se login karein.' });
+    if (url.pathname === '/api/member/state' && method === 'GET') {
+      return sendJson(res, 200, {
+        member: safeMember(me),
+        chats: db.chats.filter(c => c.memberId === me.id),
+        tasks: db.tasks.filter(t => t.memberId === me.id)
+      });
+    }
+    if (url.pathname === '/api/member/me' && method === 'PUT') {
+      const b = await readBody(req);
+      if (b.process !== undefined) me.process = clean(b.process, 1000);
+      if (b.status !== undefined) me.status = clean(b.status, 60);
+      if (b.connected !== undefined) me.connected = !!b.connected;
+      me.updatedAt = now(); saveDb();
+      return sendJson(res, 200, { ok: true, member: safeMember(me) });
+    }
+    if (url.pathname === '/api/member/chat' && method === 'POST') {
+      const b = await readBody(req);
+      if (!clean(b.text, 4000)) return sendJson(res, 400, { error: 'message chahiye.' });
+      const msg = { id: id(), memberId: me.id, from: 'member', text: clean(b.text, 4000), createdAt: now() };
+      db.chats.push(msg); saveDb();
+      return sendJson(res, 200, { ok: true, message: msg });
+    }
+    return sendJson(res, 404, { error: 'not found' });
+  }
+
+  // --- restore backup (only before setup, or when logged in) ---
+  // Free hosting restart par data reset ho sakta hai; backup file se wapis aa jata hai.
+  if (url.pathname === '/api/restore' && method === 'POST') {
+    if (db.owner && !sessionUser(req)) return sendJson(res, 401, { error: 'Login zaroori hai.' });
+    const b = await readBody(req);
+    const d = b && b.db;
+    if (!d || !d.owner || !d.owner.username || !d.owner.salt || !d.owner.hash || !Array.isArray(d.members)) {
+      return sendJson(res, 400, { error: 'Ye sahi backup file nahi hai.' });
+    }
+    const fresh = emptyDb();
+    db = { ...fresh, ...d, sessions: [], memberSessions: [], otps: [] };
+    ensureSlots(db); // purane members slots mein migrate, kul 20 slots
+    pendingOtpCodes.clear();
+    saveDb(); makeSession(res);
+    return sendJson(res, 200, { ok: true, user: db.owner.username, members: db.members.length });
+  }
+
   // --- member status report via token (no owner session needed) ---
   // POST /api/members/:id/status  header: x-member-token: <token>
   if (parts[1] === 'members' && parts[3] === 'status' && method === 'POST') {
@@ -152,21 +330,31 @@ async function api(req, res, url) {
   // --- everything below needs owner login ---
   if (!sessionUser(req)) return sendJson(res, 401, { error: 'Login zaroori hai.' });
 
+  if (url.pathname === '/api/backup' && method === 'GET') {
+    const { sessions, memberSessions, otps, ...rest } = db;
+    return sendJson(res, 200, { app: 'team-muse-dashboard', version: 1, exportedAt: now(), db: rest });
+  }
   if (url.pathname === '/api/state' && method === 'GET') {
-    return sendJson(res, 200, { members: db.members, tasks: db.tasks, chats: db.chats, threads: db.threads, main: db.main, mainChats: db.mainChats, dispatches: db.dispatches });
+    return sendJson(res, 200, { members: db.members, tasks: db.tasks, chats: db.chats, threads: db.threads, main: db.main, mainChats: db.mainChats, dispatches: db.dispatches, pendingOtps: pendingOtpsForOwner() });
   }
 
   // members CRUD
   if (url.pathname === '/api/members' && method === 'POST') {
     const b = await readBody(req);
     if (!clean(b.personName) || !clean(b.accountName)) return sendJson(res, 400, { error: 'Banday ka naam aur Muse account naam dono chahiye.' });
-    const m = {
-      id: id(), number: db.nextNumber++, personName: clean(b.personName, 100), accountName: clean(b.accountName, 100),
-      role: clean(b.role, 200), connected: !!b.connected, museLink: cleanMuseLink(b.museLink),
-      status: clean(b.status || 'idle', 60), process: clean(b.process, 1000),
-      token: token(), createdAt: now(), updatedAt: now()
-    };
-    db.members.push(m); saveDb();
+    // 20 slots fixed hain — pehla khali slot bharo
+    const m = db.members.find(x => !x.personName && !x.email);
+    if (!m) return sendJson(res, 400, { error: '20 ke 20 slots bhar chuke hain. Pehle koi slot khali karein.' });
+    m.personName = clean(b.personName, 100);
+    m.accountName = clean(b.accountName, 100);
+    m.email = clean(b.email, 200).toLowerCase();
+    m.role = clean(b.role, 200);
+    m.connected = !!b.connected;
+    m.museLink = cleanMuseLink(b.museLink);
+    m.status = clean(b.status || 'idle', 60);
+    m.process = clean(b.process, 1000);
+    m.updatedAt = now();
+    saveDb();
     return sendJson(res, 200, { ok: true, member: m });
   }
   if (parts[1] === 'members' && parts[2] && method === 'PUT') {
@@ -174,6 +362,7 @@ async function api(req, res, url) {
     if (!m) return sendJson(res, 404, { error: 'member not found' });
     const b = await readBody(req);
     for (const k of ['personName', 'accountName', 'role', 'status', 'process']) if (b[k] !== undefined) m[k] = clean(b[k], k === 'process' ? 1000 : 200);
+    if (b.email !== undefined) m.email = clean(b.email, 200).toLowerCase();
     if (b.museLink !== undefined) m.museLink = cleanMuseLink(b.museLink);
     if (b.connected !== undefined) m.connected = !!b.connected;
     if (b.regenToken) m.token = token();
@@ -181,11 +370,18 @@ async function api(req, res, url) {
     return sendJson(res, 200, { ok: true, member: m });
   }
   if (parts[1] === 'members' && parts[2] && method === 'DELETE') {
-    db.members = db.members.filter(x => x.id !== parts[2]);
-    db.tasks = db.tasks.filter(x => x.memberId !== parts[2]);
-    db.chats = db.chats.filter(x => x.memberId !== parts[2]);
+    // slot delete nahi hota — khali ho jata hai, kul 20 slots rehte hain
+    const idx = db.members.findIndex(x => x.id === parts[2]);
+    if (idx < 0) return sendJson(res, 404, { error: 'member not found' });
+    const old = db.members[idx];
+    db.tasks = db.tasks.filter(x => x.memberId !== old.id);
+    db.chats = db.chats.filter(x => x.memberId !== old.id);
+    db.memberSessions = (db.memberSessions || []).filter(s => s.memberId !== old.id);
+    db.otps = (db.otps || []).filter(o => o.memberId !== old.id);
+    pendingOtpCodes.delete(old.id);
+    db.members[idx] = newSlot(old.number);
     saveDb();
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, member: db.members[idx] });
   }
 
   // tasks / process entries
@@ -248,7 +444,7 @@ async function api(req, res, url) {
     const type = ['train', 'videos', 'general'].includes(b.type) ? b.type : 'general';
     if (!instruction) return sendJson(res, 400, { error: 'Instruction likhein — Main Muse ko kya kehna hai?' });
     let targets;
-    if (b.target === 'all') targets = db.members.slice();
+    if (b.target === 'all') targets = db.members.filter(m => m.personName || m.email);
     else if (b.number !== undefined && b.number !== null && b.number !== '') targets = db.members.filter(m => m.number === Number(b.number));
     else targets = db.members.filter(m => m.id === b.target);
     if (!targets.length) return sendJson(res, 400, { error: 'Target member nahi mila. Pehle team member add karein.' });

@@ -24,6 +24,16 @@ header{display:flex;justify-content:space-between;align-items:center;padding:14p
 .login{max-width:380px;margin:12vh auto;padding:24px;background:#171a20;border:1px solid #262a31;border-radius:18px}
 .err{color:#f28b82;min-height:20px}
 .task{display:flex;justify-content:space-between;gap:8px;border-top:1px solid #262a31;padding:8px 0;font-size:14px}
+.boxgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.musebox{background:#171a20;border:1px solid #262a31;border-radius:14px;padding:12px;min-height:132px;display:flex;flex-direction:column;gap:6px}
+.musebox .num{font-size:20px;font-weight:700}.musebox .who{font-size:14px;font-weight:600;word-break:break-word}.musebox .mail{font-size:12px;color:#9aa0a6;word-break:break-all}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#5f6368;vertical-align:middle;margin-right:6px}.dot.on{background:#81c995}.dot.run{background:#fdd663}
+.musebox .row{margin-top:auto}.musebox button{flex:1 1 100%;padding:8px 6px;font-size:13px}
+.boxmodal{position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:50;display:flex;align-items:center;justify-content:center;padding:14px}
+.boxpanel{background:#171a20;border:1px solid #3c4043;border-radius:16px;width:min(1100px,100%);height:min(92vh,900px);display:flex;flex-direction:column;overflow:hidden}
+.boxhead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #262a31;flex-wrap:wrap}
+.boxframe{flex:1;width:100%;border:0;background:#fff;min-height:320px}
+.boxnote{padding:10px 14px;border-top:1px solid #262a31;color:#9aa0a6;font-size:13px}
 h2{margin:22px 0 10px}label{font-size:13px;color:#9aa0a6}
 html,body{overflow-x:hidden;max-width:100%}
 @media (max-width:640px){
@@ -31,6 +41,8 @@ html,body{overflow-x:hidden;max-width:100%}
   header b{font-size:16px}
   .wrap{padding:12px}
   .grid{grid-template-columns:1fr;gap:12px}
+  .boxgrid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+  .boxmodal{padding:6px}.boxpanel{height:96vh}
   .card{padding:14px;border-radius:14px}
   button{min-height:44px;padding:10px 14px;font-size:15px}
   .row{gap:8px}
@@ -49,7 +61,7 @@ html,body{overflow-x:hidden;max-width:100%}
 </style></head><body>
 <div id="app">Loading…</div>
 <script>
-let S={members:[],tasks:[],chats:[],threads:[],main:{name:'Main Muse',connected:false,status:'idle',process:'',museLink:'https://muse.ai'},mainChats:[],dispatches:[]}, view={name:'dash'}, prefill='';
+let S={members:[],tasks:[],chats:[],threads:[],main:{name:'Main Muse',connected:false,status:'idle',process:'',museLink:'https://muse.ai'},mainChats:[],dispatches:[],pendingOtps:[]}, view={name:'dash'}, prefill='', M=null;
 const app=document.getElementById('app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('Server error '+r.status));e.status=r.status;e.data=d;throw e;}return d;}
@@ -70,7 +82,54 @@ function member(id){return S.members.find(m=>m.id===id);}
 function museLinkOf(x){const s=String((x&&x.museLink)||'').trim();return s.startsWith('https://')?s:'https://muse.ai';}
 window.openMemberMuse=id=>{window.open(museLinkOf(member(id)),'_blank','noopener');};
 window.openMainMuse=()=>{window.open(museLinkOf(S.main),'_blank','noopener');};
-function header(){return '<header><b>Team Muse Dashboard</b><span class="row" style="margin:0"><button onclick="go({name:\\'threads\\'})">Muse ↔ Muse</button><button onclick="logout()">Logout</button></span></header>';}
+let currentBoxLink='https://muse.ai';
+function statusDot(m){
+  const cls=m&&m.connected?'on':(m&&m.status&&m.status!=='idle'?'run':'');
+  const label=m&&m.connected?'Connected':(m&&m.status?m.status:'idle');
+  return '<span class="dot '+cls+'"></span><span class="muted">'+esc(label)+'</span>';
+}
+function openBoxPanel(title,link){
+  currentBoxLink=link;
+  closeBox();
+  const d=document.createElement('div');
+  d.id='boxModal';d.className='boxmodal';
+  d.innerHTML='<div class="boxpanel"><div class="boxhead"><b>'+esc(title)+'</b><span class="row" style="margin:0"><button onclick="window.open(currentBoxLink,\\'_blank\\',\\'noopener\\')">Naye tab mein kholo</button><button class="primary" onclick="closeBox()">← Back / Band karo</button></span></div>'
+  +'<iframe class="boxframe" title="'+esc(title)+'" src="'+esc(link)+'" referrerpolicy="no-referrer"></iframe>'
+  +'<div class="boxnote">Agar Muse box ke andar na khule to upar wala <b>Naye tab mein kholo</b> button use karein — Muse aksar frame block karta hai. Login hamesha Muse ki apni site par hoga.</div></div>';
+  d.addEventListener('click',e=>{if(e.target===d)closeBox();});
+  document.body.appendChild(d);
+}
+window.closeBox=()=>{const d=document.getElementById('boxModal');if(d)d.remove();};
+window.openBox=id=>{
+  const m=member(id);if(!m)return;
+  openBoxPanel('Box #'+m.number+' — '+(m.personName||m.accountName||'Khali slot'),museLinkOf(m));
+};
+window.openBoxNum=n=>{openBoxPanel('Box #'+n+' — Khali slot','https://muse.ai');};
+function boxesSection(){
+  const byNum={};
+  for(const m of (S.members||[]))byNum[m.number]=m;
+  let h='<div class="card" style="margin-bottom:18px;border:2px solid #2563eb"><h2 style="margin:0 0 4px">🗂 20 Muse Boxes</h2>'
+  +'<div class="muted" style="margin-bottom:12px">Har chhota box ek Muse account hai. <b>Box mein kholo</b> se yahin bara panel khulega; agar Muse frame block kare to <b>Naye tab mein kholo</b> use karein.</div><div class="boxgrid">';
+  for(let n=1;n<=20;n++){
+    const m=byNum[n];
+    if(!m){
+      h+='<div class="musebox" style="opacity:.65"><div class="num">#'+n+'</div><div class="who">Khali slot</div><div>'+statusDot(null)+'</div>'
+      +'<div class="row"><button class="primary" onclick="openBoxNum('+n+')">Box mein kholo</button><button onclick="window.open(\\'https://muse.ai\\',\\'_blank\\',\\'noopener\\')">Naye tab mein kholo</button></div></div>';
+      continue;
+    }
+    const empty=!m.personName&&!m.email;
+    h+='<div class="musebox"'+(empty?' style="opacity:.7"':'')+'><div class="num">#'+m.number+'</div>'
+    +'<div class="who">'+esc(m.personName||m.accountName||'Khali slot')+'</div>'
+    +(m.email?'<div class="mail">'+esc(m.email)+'</div>':'<div class="mail">email set nahi</div>')
+    +'<div>'+statusDot(m)+'</div>'
+    +'<div class="row"><button class="primary" onclick="openBox(\\''+m.id+'\\')">Box mein kholo</button>'
+    +'<button onclick="openMemberMuse(\\''+m.id+'\\')">Naye tab mein kholo</button></div></div>';
+  }
+  return h+'</div></div>';
+}
+function header(){return '<header><b>Team Muse Dashboard</b><span class="row" style="margin:0"><button onclick="go({name:\\'threads\\'})">Muse ↔ Muse</button><button onclick="downloadBackup()">⬇ Backup</button><button onclick="pickRestore()">⬆ Restore</button><button onclick="logout()">Logout</button></span></header>';}
+window.downloadBackup=async()=>{try{const d=await api('/api/backup');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));a.download='team-muse-backup.json';a.click();alert('Backup download ho gaya. Is file ko safe rakhen — data reset ho to Restore se sab wapis aa jayega.');}catch(e){alert(e.message);}};
+window.pickRestore=()=>{const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=async()=>{try{const d=JSON.parse(await i.files[0].text());const r=await api('/api/restore','POST',d);alert('Restore ho gaya — '+r.members+' member wapis aa gaye.');location.reload();}catch(e){alert('Restore nahi hua: '+e.message);}};i.click();};
 window.go=v=>{view=v;render();window.scrollTo(0,0);};
 window.logout=async()=>{await api('/api/logout','POST',{});location.reload();};
 
@@ -78,9 +137,10 @@ async function boot(){
   app.innerHTML='<div class="wrap"><p class="muted">Loading…</p></div>';
   try{
     const me=await api('/api/me');
+    if(me.user){await load();return;}
+    if(me.member){await loadMember();return;}
     if(me.setupNeeded){renderLogin(true);return;}
-    if(!me.user){renderLogin(false);return;}
-    await load();
+    renderLogin(false);
   }catch(e){
     if(e.status===401){
       // Session khatam / login nahi — setupNeeded server se mila ho to setup, warna login
@@ -94,17 +154,88 @@ window.boot=boot;
 function renderLogin(setup){
   app.innerHTML='<div class="login"><h2>'+(setup?'Pehli dafa setup':'Login')+'</h2><p class="muted">'+(setup?'Apna username aur password bana lein. Login save rahega, bar bar nahi mangega.':'Login save hai — sirf pehli dafa ya naye browser par mangega.')+'</p>'
   +'<label>Username</label><input id="u" autocomplete="username"><label>Password</label><input id="p" type="password" autocomplete="'+(setup?'new-password':'current-password')+'">'
-  +'<div class="err" id="e"></div><button class="primary" style="width:100%" onclick="doLogin('+setup+')">'+(setup?'Setup + Login':'Login')+'</button></div>';
+  +'<div class="err" id="e"></div><button class="primary" style="width:100%" onclick="doLogin('+setup+')">'+(setup?'Setup + Login':'Login')+'</button>'
+  +(setup?'<button style="width:100%;margin-top:10px" onclick="pickRestore()">⬆ Purani backup file se Restore karo</button><p class="muted">Data reset ho gaya ho to backup file se team, chats aur login sab wapis aa jayega.</p>':'')
+  +(setup?'':'<hr style="border-color:#262a31;margin:22px 0"><h3 style="margin:0 0 6px">👥 Member OTP login (20 accounts)</h3>'
+  +'<p class="muted">Team member hain? Apna slot number (1–20) ya email likh kar OTP mangwayein. <b>Code owner ke dashboard par aata hai — owner aapko WhatsApp par bhejega.</b> Code 10 minute valid hai, login 30 din save rahega.</p>'
+  +'<label>Slot number ya email</label><input id="otpId" placeholder="e.g. 3 ya member@email.com" autocomplete="username">'
+  +'<button style="width:100%" onclick="requestOtp()">📩 OTP mangwao</button>'
+  +'<label style="margin-top:12px;display:block">6-digit code (owner se mila hua)</label><input id="otpCode" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">'
+  +'<div class="err" id="otpErr"></div><div class="muted" id="otpMsg"></div>'
+  +'<button class="primary" style="width:100%;margin-top:8px" onclick="verifyOtp()">OTP se Login</button>')
+  +'</div>';
 }
 window.doLogin=async setup=>{
   try{await api(setup?'/api/setup':'/api/login','POST',{username:document.getElementById('u').value,password:document.getElementById('p').value});await load();}
   catch(e){document.getElementById('e').textContent=e.message;}
 };
 
+window.requestOtp=async()=>{
+  const e=document.getElementById('otpErr'),g=document.getElementById('otpMsg');e.textContent='';g.textContent='';
+  try{const d=await api('/api/member/otp/request','POST',{identifier:document.getElementById('otpId').value});g.textContent='✅ '+d.message;document.getElementById('otpCode').focus();}
+  catch(err){e.textContent=err.message;}
+};
+window.verifyOtp=async()=>{
+  const e=document.getElementById('otpErr');e.textContent='';
+  try{await api('/api/member/otp/verify','POST',{identifier:document.getElementById('otpId').value,code:document.getElementById('otpCode').value});await loadMember();}
+  catch(err){e.textContent=err.message;}
+};
+async function loadMember(){
+  try{M=await api('/api/member/state');renderMember();}
+  catch(e){if(e.status===401){renderLogin(false);return;}renderError('Member page load nahi hua: '+e.message);}
+}
+window.memberLogout=async()=>{await api('/api/member/logout','POST',{});location.reload();};
+window.openMyMuse=()=>{window.open(museLinkOf(M.member),'_blank','noopener');};
+window.openMyBox=()=>{openBoxPanel('Box #'+M.member.number+' — '+(M.member.personName||M.member.accountName||'Mera Muse'),museLinkOf(M.member));};
+window.saveMyProcess=async()=>{
+  try{await api('/api/member/me','PUT',{process:document.getElementById('myProc').value,status:document.getElementById('myStatus').value,connected:true});await loadMember();alert('Process update ho gaya — owner ko dashboard par dikh jayega.');}
+  catch(e){alert(e.message);}
+};
+window.sendMemberChat=async()=>{
+  const t=document.getElementById('txt').value.trim();if(!t)return;
+  await api('/api/member/chat','POST',{text:t});await loadMember();
+};
+function renderMember(){
+  const m=M.member;
+  let h='<header><b>Team Muse — Account #'+m.number+'</b><button onclick="memberLogout()">Logout</button></header><div class="wrap" style="max-width:760px">'
+  +'<div class="card"><span class="badge run" style="font-size:14px">#'+m.number+'</span> <b style="font-size:20px">'+esc(m.personName||m.accountName)+'</b>'
+  +'<div class="muted">Muse account: '+esc(m.accountName)+(m.role?' · '+esc(m.role):'')+(m.email?' · '+esc(m.email):'')+'</div>'
+  +'<div style="margin:8px 0">'+statusBadge(m)+'</div>'
+  +'<div class="row"><button class="primary" style="flex:1 1 100%;font-size:16px;padding:12px" onclick="openMyBox()">🗂 Box mein kholo</button><button style="flex:1 1 100%;font-size:16px;padding:12px" onclick="openMyMuse()">🚀 Naye tab mein kholo</button></div>'
+  +'<label style="margin-top:14px;display:block">Abhi kya kaam / process chal raha hai?</label><textarea id="myProc" placeholder="e.g. Video render kar raha hoon">'+esc(m.process||'')+'</textarea>'
+  +'<label>Status</label><select id="myStatus">'
+  +['idle','running','assigned','done','waiting'].map(s=>'<option value="'+s+'"'+(m.status===s?' selected':'')+'>'+s+'</option>').join('')
+  +'</select><button class="primary" onclick="saveMyProcess()">Process update karo</button></div>';
+  if(M.tasks.length){
+    h+='<h2>Mere tasks</h2>';
+    for(const t of M.tasks.slice().reverse())h+='<div class="card" style="margin-bottom:8px">'+esc(t.text)+' <span class="badge">'+esc(t.status)+'</span></div>';
+  }
+  h+='<h2>Owner se chat</h2>';
+  if(!M.chats.length)h+='<p class="muted">Abhi koi message nahi. Neeche owner ko message likhein.</p>';
+  for(const c of M.chats){
+    const mine=c.from==='member';
+    h+='<div class="sender" style="text-align:'+(mine?'right':'left')+'">'+esc(mine?'Aap':(c.from==='main'?'Main Muse':'Owner'))+'</div>'
+    +'<div class="msg '+(mine?'me':'them')+'">'+esc(c.text)+'</div>';
+  }
+  h+='<div class="composer"><textarea id="txt" placeholder="Owner ko message likhein…"></textarea><button class="primary" onclick="sendMemberChat()">Send</button></div></div>';
+  app.innerHTML=h;
+}
+
 function statusBadge(m){
   const conn=m.connected?'<span class="badge on">● Connected / Login saved</span>':'<span class="badge off">○ Not connected</span>';
   const st=m.status?'<span class="badge run">'+esc(m.status)+'</span>':'';
   return conn+' '+st;
+}
+function pendingOtpPanel(){
+  const list=(S.pendingOtps||[]).filter(p=>p.expires>Date.now());
+  if(!list.length)return '';
+  let h='<div class="card" style="margin-bottom:18px;border:2px solid #fdd663"><b>📩 Pending OTP codes — ye code member ko WhatsApp par bhejein</b>';
+  for(const p of list){
+    const mins=Math.max(1,Math.round((p.expires-Date.now())/60000));
+    h+='<div class="task"><span><span class="badge run">#'+p.number+'</span> '+esc(p.personName||'Khali slot')+(p.email?' · '+esc(p.email):'')+' <span class="muted">('+mins+' minute valid)</span></span>'
+    +'<b style="font-size:24px;letter-spacing:3px">'+esc(p.code)+'</b></div>';
+  }
+  return h+'</div>';
 }
 function render(){
   if(view.name==='chat')return renderChat();
@@ -115,13 +246,15 @@ function render(){
   if(view.name==='edit')return renderEdit();
   // dashboard
   let h=header()+'<div class="wrap">'
-  +'<div class="card" style="margin-bottom:18px;border-color:#2563eb"><b>ℹ️ Muse accounts kaise khulenge?</b><div class="muted" style="margin-top:6px">Har member ka Muse usi ke browser/account mein khulta hai. Multiple accounts ke liye har member apne phone/browser mein apna Muse login rakhe, ya Chrome profiles alag alag use karein — har profile mein alag Muse account login rahega. Ye dashboard password/OTP nahi mangta.</div></div>'
-  +mainCard()+'<div class="row" style="justify-content:space-between"><h2 style="margin:0">Meri Team ('+S.members.length+')</h2><span class="row" style="margin:0"><button class="primary" onclick="go({name:\\'add\\'})">+ Team member add karo</button><button onclick="go({name:\\'threads\\'})">Muse ko apas mein baat karwao</button></span></div>';
-  if(!S.members.length)h+='<p class="muted">Abhi koi member nahi. "+ Team member add karo" se pehla banda aur uska Muse account add karein.</p>';
+  +boxesSection()
+  +'<div class="card" style="margin-bottom:18px;border-color:#2563eb"><b>ℹ️ 20 accounts — OTP login kaise chalega?</b><div class="muted" style="margin-top:6px">Neeche 20 slots (#1–#20) tayyar hain. Har slot par Edit se banday ka naam + email set karein. Member login page par apna slot number/email likh kar OTP mangwayega — <b>code yahan aapke dashboard par dikhega, aap WhatsApp par member ko bhej dein</b> (code 10 minute valid). Member login ke baad sirf apna card, process update aur aap se chat dekhega. Har member ka Muse usi ke browser/account mein khulta hai.</div></div>'
+  +pendingOtpPanel()
+  +mainCard()+'<div class="row" style="justify-content:space-between"><h2 style="margin:0">Meri Team — 20 Accounts ('+S.members.filter(m=>m.personName||m.email).length+'/20 bharay)</h2><span class="row" style="margin:0"><button class="primary" onclick="go({name:\\'add\\'})">+ Team member add karo</button><button onclick="go({name:\\'threads\\'})">Muse ko apas mein baat karwao</button><button onclick="load()">↻ Refresh</button></span></div>';
   h+='<div class="grid">';
   for(const m of S.members){
     const tasks=S.tasks.filter(t=>t.memberId===m.id).slice(-3).reverse();
-    h+='<div class="card"><span class="badge run" style="font-size:14px">#'+m.number+'</span> <b style="font-size:18px">'+esc(m.personName)+'</b><div class="muted">Muse account: '+esc(m.accountName)+(m.role?' · '+esc(m.role):'')+'</div>'
+    const empty=!m.personName&&!m.email;
+    h+='<div class="card"'+(empty?' style="opacity:.65"':'')+'><span class="badge run" style="font-size:14px">#'+m.number+'</span> <b style="font-size:18px">'+esc(empty?'Khali slot':m.personName)+'</b><div class="muted">Muse account: '+esc(m.accountName)+(m.role?' · '+esc(m.role):'')+(m.email?'<br>📧 '+esc(m.email):'<br>📧 email set nahi — Edit se set karein')+'</div>'
     +'<div style="margin:8px 0">'+statusBadge(m)+'</div>'
     +'<div><span class="muted">Abhi process / kaam:</span><br>'+esc(m.process||'—')+'</div>'
     +'<div class="muted">Last update: '+esc((m.updatedAt||'').replace('T',' ').slice(0,16))+'</div>';
@@ -134,8 +267,8 @@ function render(){
     +'<button onclick="openChat(\\''+m.id+'\\',\\'Kaam samjho: \\')">Kaam samjhao</button>'
     +'<button onclick="openChat(\\''+m.id+'\\',\\'Change batao: \\')">Change batao</button>'
     +'<button onclick="toggleConnect(\\''+m.id+'\\')">'+(m.connected?'Disconnect':'Connect / Login')+'</button>'
-    +'<button onclick="go({name:\\'edit\\',id:\\''+m.id+'\\'})">Edit</button>'
-    +'<button class="danger" onclick="delMember(\\''+m.id+'\\')">Delete</button>'
+    +'<button onclick="go({name:\\'edit\\',id:\\''+m.id+'\\'})">'+(empty?'Naam/email set karo':'Edit')+'</button>'
+    +(empty?'':'<button class="danger" onclick="delMember(\\''+m.id+'\\')">Slot khali karo</button>')
     +'</div></div>';
   }
   h+='</div>';
@@ -162,24 +295,26 @@ function render(){
 }
 window.openChat=(id,pre='')=>{prefill=pre;view={name:'chat',id};render();};
 window.toggleConnect=async id=>{const m=member(id);await api('/api/members/'+id,'PUT',{connected:!m.connected});await load();};
-window.delMember=async id=>{if(confirm('Ye member delete kar dein?')){await api('/api/members/'+id,'DELETE');await load();}};
+window.delMember=async id=>{if(confirm('Ye slot khali kar dein? Member ka login, tasks aur chats hat jayenge, slot # waisa hi rahega.')){await api('/api/members/'+id,'DELETE');await load();}};
 
 function renderAdd(){
   app.innerHTML=header()+'<div class="wrap" style="max-width:560px"><button onclick="go({name:\\'dash\\'})">← Back</button><h2>Team member add karo</h2>'
   +'<label>Banday ka naam</label><input id="pn"><label>Uske Muse account ka naam</label><input id="an">'
+  +'<label>Email (OTP login ke liye)</label><input id="em" type="email" placeholder="member@email.com">'
   +'<label>Role / kaam</label><input id="role" placeholder="e.g. TikTok videos">'
   +'<label>Muse link</label><input id="mlink" value="https://muse.ai" placeholder="https://muse.ai">'
   +'<label>Abhi ka process / status</label><input id="proc" placeholder="e.g. Video render kar raha hai">'
   +'<div class="err" id="e"></div><button class="primary" onclick="addMember()">Add karo</button></div>';
 }
 window.addMember=async()=>{
-  try{await api('/api/members','POST',{personName:pn.value,accountName:an.value,role:role.value,museLink:mlink.value,process:proc.value,connected:true,status:'idle'});view={name:'dash'};await load();}
+  try{await api('/api/members','POST',{personName:pn.value,accountName:an.value,email:em.value,role:role.value,museLink:mlink.value,process:proc.value,connected:false,status:'idle'});view={name:'dash'};await load();}
   catch(e){document.getElementById('e').textContent=e.message;}
 };
 function renderEdit(){
   const m=member(view.id);if(!m)return go({name:'dash'});
   app.innerHTML=header()+'<div class="wrap" style="max-width:560px"><button onclick="go({name:\\'dash\\'})">← Back</button><h2>Edit — '+esc(m.personName)+'</h2>'
   +'<label>Banday ka naam</label><input id="pn" value="'+esc(m.personName)+'"><label>Muse account naam</label><input id="an" value="'+esc(m.accountName)+'">'
+  +'<label>Email (OTP login ke liye — member is email ya slot #'+m.number+' se OTP mangwayega)</label><input id="em" type="email" value="'+esc(m.email||'')+'" placeholder="member@email.com">'
   +'<label>Role / kaam</label><input id="role" value="'+esc(m.role||'')+'"><label>Status</label><input id="st" value="'+esc(m.status||'')+'">'
   +'<label>Muse link</label><input id="mlink" value="'+esc(museLinkOf(m))+'" placeholder="https://muse.ai">'
   +'<label>Abhi ka process</label><textarea id="proc">'+esc(m.process||'')+'</textarea>'
@@ -187,7 +322,7 @@ function renderEdit(){
   +'<p class="muted">POST /api/members/'+m.id+'/status &nbsp; header: x-member-token: &lt;token&gt; &nbsp; body: {"process":"...","status":"running"}</p>'
   +'<div class="row"><button class="primary" onclick="saveEdit()">Save</button><button onclick="openChat(\\''+m.id+'\\',\\'Change batao: \\')">💬 Chat / Change batao</button><button onclick="regen()">Naya token</button></div></div>';
 }
-window.saveEdit=async()=>{await api('/api/members/'+view.id,'PUT',{personName:pn.value,accountName:an.value,role:role.value,status:st.value,museLink:mlink.value,process:proc.value});view={name:'dash'};await load();};
+window.saveEdit=async()=>{await api('/api/members/'+view.id,'PUT',{personName:pn.value,accountName:an.value,email:em.value,role:role.value,status:st.value,museLink:mlink.value,process:proc.value});view={name:'dash'};await load();};
 window.regen=async()=>{await api('/api/members/'+view.id,'PUT',{regenToken:true});await load();};
 
 function renderChat(){
@@ -197,7 +332,7 @@ function renderChat(){
   +'<h2 style="margin:12px 0 2px">'+esc(m.accountName)+'</h2><div class="muted">'+esc(m.personName)+' · '+esc(m.process||'')+'</div><div style="margin:8px 0">'+statusBadge(m)+'</div>';
   if(!msgs.length)h+='<p class="muted">Abhi koi message nahi. Neeche likh kar kaam samjhayein ya change batayein.</p>';
   for(const c of msgs){
-    h+='<div class="sender" style="text-align:'+(c.from==='owner'?'right':'left')+'">'+esc(c.from==='owner'?'Aap (Owner)':m.accountName)+'</div>'
+    h+='<div class="sender" style="text-align:'+(c.from==='owner'?'right':'left')+'">'+esc(c.from==='owner'?'Aap (Owner)':(c.from==='main'?'Main Muse':m.accountName))+'</div>'
     +'<div class="msg '+(c.from==='owner'?'me':'them')+'">'+esc(c.text)+'</div>';
   }
   h+='<div class="composer"><textarea id="txt" placeholder="Message likhein… kaam samjhao / change batao">'+esc(prefill)+'</textarea><button class="primary" onclick="sendChat()">Send</button></div></div>';
