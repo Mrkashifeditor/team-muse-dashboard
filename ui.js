@@ -52,18 +52,42 @@ html,body{overflow-x:hidden;max-width:100%}
 let S={members:[],tasks:[],chats:[],threads:[],main:{name:'Main Muse',connected:false,status:'idle',process:''},mainChats:[],dispatches:[]}, view={name:'dash'}, prefill='';
 const app=document.getElementById('app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d;}
-async function load(){S=await api('/api/state');render();}
+async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('Server error '+r.status));e.status=r.status;e.data=d;throw e;}return d;}
+async function load(){
+  try{S=await api('/api/state');render();}
+  catch(e){
+    if(e.status===401){renderLogin(false);return;}
+    renderError('Dashboard load nahi hua: '+e.message);
+  }
+}
+function renderError(msg){
+  app.innerHTML='<div class="login"><h2>Masla aa gaya</h2><p class="err">'+esc(msg)+'</p>'
+  +'<p class="muted">Internet check karke dobara try karein. Free hosting par page kabhi so jata hai — pehli dafa khulne mein 1 minute lag sakta hai.</p>'
+  +'<button class="primary" style="width:100%" onclick="boot()">Dobara try karo (Retry)</button></div>';
+}
+window.renderError=renderError;
 function member(id){return S.members.find(m=>m.id===id);}
 function header(){return '<header><b>Team Muse Dashboard</b><span class="row" style="margin:0"><button onclick="go({name:\\'threads\\'})">Muse ↔ Muse</button><button onclick="logout()">Logout</button></span></header>';}
 window.go=v=>{view=v;render();window.scrollTo(0,0);};
 window.logout=async()=>{await api('/api/logout','POST',{});location.reload();};
 
 async function boot(){
-  const me=await api('/api/me');
-  if(!me.user){renderLogin(me.setupNeeded);return;}
-  await load();
+  app.innerHTML='<div class="wrap"><p class="muted">Loading…</p></div>';
+  try{
+    const me=await api('/api/me');
+    if(me.setupNeeded){renderLogin(true);return;}
+    if(!me.user){renderLogin(false);return;}
+    await load();
+  }catch(e){
+    if(e.status===401){
+      // Session khatam / login nahi — setupNeeded server se mila ho to setup, warna login
+      renderLogin(!!(e.data&&e.data.setupNeeded));
+      return;
+    }
+    renderError('Server se rabta nahi hua: '+e.message);
+  }
 }
+window.boot=boot;
 function renderLogin(setup){
   app.innerHTML='<div class="login"><h2>'+(setup?'Pehli dafa setup':'Login')+'</h2><p class="muted">'+(setup?'Apna username aur password bana lein. Login save rahega, bar bar nahi mangega.':'Login save hai — sirf pehli dafa ya naye browser par mangega.')+'</p>'
   +'<label>Username</label><input id="u" autocomplete="username"><label>Password</label><input id="p" type="password" autocomplete="'+(setup?'new-password':'current-password')+'">'
@@ -115,8 +139,8 @@ function render(){
       const tl={train:'Train karo',videos:'Videos banao',general:'General kaam'}[d.type]||d.type;
       h+='<div class="card" style="margin-bottom:10px"><b>'+esc(tl)+'</b> <span class="badge">'+esc(d.status)+'</span> <span class="muted">'+esc((d.createdAt||'').replace('T',' ').slice(0,16))+'</span>'
       +'<div>'+esc(d.instruction)+'</div><div class="muted">Targets: '+d.targets.map(t=>'#'+t.number+' '+esc(t.accountName)).join(', ')+'</div>'
-      +'<div class="row"><button onclick="dispatchStatus(\''+d.id+'\',\'sent\')">Sent</button><button onclick="dispatchStatus(\''+d.id+'\',\'acknowledged\')">Acknowledged</button><button onclick="dispatchStatus(\''+d.id+'\',\'done\')">Done ✓</button>'
-      +'<button class="primary" onclick="go({name:\'mainchat\'})">💬 Main Muse chat</button></div></div>';
+      +'<div class="row"><button onclick="dispatchStatus(\\''+d.id+'\\',\\'sent\\')">Sent</button><button onclick="dispatchStatus(\\''+d.id+'\\',\\'acknowledged\\')">Acknowledged</button><button onclick="dispatchStatus(\\''+d.id+'\\',\\'done\\')">Done ✓</button>'
+      +'<button class="primary" onclick="go({name:\\'mainchat\\'})">💬 Main Muse chat</button></div></div>';
     }
   }
   if(S.threads.length){
@@ -234,14 +258,14 @@ function mainCard(){
   +'<span class="badge on">★ MAIN</span> <b style="font-size:20px">'+esc(mn.name)+'</b>'
   +'<div style="margin:8px 0">'+statusBadge(mn)+'</div>'
   +'<div><span class="muted">Abhi process:</span><br>'+esc(mn.process||'—')+'</div>'
-  +'<div class="row"><button class="primary" onclick="go({name:\'mainchat\'})">💬 Main Muse se chat</button>'
+  +'<div class="row"><button class="primary" onclick="go({name:\\'mainchat\\'})">💬 Main Muse se chat</button>'
   +'<button onclick="renameMain()">Naam badlo</button>'
   +'<button onclick="toggleMainConnect()">'+(mn.connected?'Disconnect':'Connect / Login')+'</button></div>'
   +'<h3 style="margin:16px 0 6px">Main Muse ko kaho — wo aagay bhejega</h3>'
   +'<div class="row" style="margin:0 0 8px">'
-  +'<button onclick="preset(\'train\',1)">Number 1 ko train karo</button>'
-  +'<button onclick="preset(\'train\',2)">Number 2 ko train karo</button>'
-  +'<button onclick="preset(\'videos\',\'all\')">Sab ko videos banao</button></div>'
+  +'<button onclick="preset(\\'train\\',1)">Number 1 ko train karo</button>'
+  +'<button onclick="preset(\\'train\\',2)">Number 2 ko train karo</button>'
+  +'<button onclick="preset(\\'videos\\',\\'all\\')">Sab ko videos banao</button></div>'
   +'<label>Instruction (Main Muse ko kya kehna hai)</label><textarea id="cmdText" placeholder="e.g. Number 1 wale Muse ko train karo — suspense formula sikhao"></textarea>'
   +'<label>Kis ko bhejna hai (target)</label><select id="cmdTarget">'+targetOpts+'</select>'
   +'<label>Type</label><select id="cmdType"><option value="train">Train karo</option><option value="videos">Videos banao</option><option value="general">General kaam</option></select>'
@@ -275,7 +299,7 @@ window.dispatchStatus=async(id,status)=>{await api('/api/dispatches/'+id,'PUT',{
 
 function renderMainChat(){
   const mn=S.main||{name:'Main Muse'};
-  let h=header()+'<div class="chatbox"><button onclick="go({name:\'dash\'})">← Back — main page</button>'
+  let h=header()+'<div class="chatbox"><button onclick="go({name:\\'dash\\'})">← Back — main page</button>'
   +'<h2 style="margin:12px 0 2px">★ '+esc(mn.name)+'</h2><div class="muted">'+esc(mn.process||'')+'</div><div style="margin:8px 0">'+statusBadge(mn)+'</div>';
   if(!S.mainChats.length)h+='<p class="muted">Abhi koi message nahi. Main Muse ko kahen: "Number 1 ko train karo" ya "Sab ko videos banao".</p>';
   for(const c of S.mainChats){
