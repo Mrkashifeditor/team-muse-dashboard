@@ -8,8 +8,18 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const DB_PATH = path.join(__dirname, 'data', 'db.json');
 
+const DEFAULT_MUSE_LINK = 'https://muse.ai';
+function cleanMuseLink(v) {
+  const s = String(v ?? '').trim().slice(0, 500);
+  if (!s.startsWith('https://')) return DEFAULT_MUSE_LINK;
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'https:' || !u.hostname) return DEFAULT_MUSE_LINK;
+    return s;
+  } catch { return DEFAULT_MUSE_LINK; }
+}
 function emptyDb() {
-  return { owner: null, sessions: [], members: [], tasks: [], chats: [], threads: [], main: { name: 'Main Muse', connected: false, status: 'idle', process: '' }, mainChats: [], dispatches: [], nextNumber: 1 };
+  return { owner: null, sessions: [], members: [], tasks: [], chats: [], threads: [], main: { name: 'Main Muse', connected: false, status: 'idle', process: '', museLink: DEFAULT_MUSE_LINK }, mainChats: [], dispatches: [], nextNumber: 1 };
 }
 function loadDb() {
   try {
@@ -17,8 +27,13 @@ function loadDb() {
     const db = Object.assign(emptyDb(), JSON.parse(raw));
     // migration: stable member numbers in creation order
     let max = 0;
-    for (const m of db.members) { if (!m.number) m.number = ++max; else max = Math.max(max, m.number); }
+    for (const m of db.members) {
+      if (!m.number) m.number = ++max; else max = Math.max(max, m.number);
+      m.museLink = cleanMuseLink(m.museLink); // migration: per-member Muse link
+    }
     if (!db.nextNumber || db.nextNumber <= max) db.nextNumber = max + 1;
+    if (!db.main || typeof db.main !== 'object') db.main = emptyDb().main;
+    db.main.museLink = cleanMuseLink(db.main.museLink); // migration: Main Muse link
     return db;
   } catch { return emptyDb(); }
 }
@@ -147,7 +162,7 @@ async function api(req, res, url) {
     if (!clean(b.personName) || !clean(b.accountName)) return sendJson(res, 400, { error: 'Banday ka naam aur Muse account naam dono chahiye.' });
     const m = {
       id: id(), number: db.nextNumber++, personName: clean(b.personName, 100), accountName: clean(b.accountName, 100),
-      role: clean(b.role, 200), connected: !!b.connected,
+      role: clean(b.role, 200), connected: !!b.connected, museLink: cleanMuseLink(b.museLink),
       status: clean(b.status || 'idle', 60), process: clean(b.process, 1000),
       token: token(), createdAt: now(), updatedAt: now()
     };
@@ -159,6 +174,7 @@ async function api(req, res, url) {
     if (!m) return sendJson(res, 404, { error: 'member not found' });
     const b = await readBody(req);
     for (const k of ['personName', 'accountName', 'role', 'status', 'process']) if (b[k] !== undefined) m[k] = clean(b[k], k === 'process' ? 1000 : 200);
+    if (b.museLink !== undefined) m.museLink = cleanMuseLink(b.museLink);
     if (b.connected !== undefined) m.connected = !!b.connected;
     if (b.regenToken) m.token = token();
     m.updatedAt = now(); saveDb();
@@ -213,6 +229,7 @@ async function api(req, res, url) {
     if (b.name !== undefined && clean(b.name, 100)) db.main.name = clean(b.name, 100);
     if (b.status !== undefined) db.main.status = clean(b.status, 60);
     if (b.process !== undefined) db.main.process = clean(b.process, 1000);
+    if (b.museLink !== undefined) db.main.museLink = cleanMuseLink(b.museLink);
     if (b.connected !== undefined) db.main.connected = !!b.connected;
     saveDb();
     return sendJson(res, 200, { ok: true, main: db.main });

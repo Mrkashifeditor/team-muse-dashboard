@@ -49,7 +49,7 @@ html,body{overflow-x:hidden;max-width:100%}
 </style></head><body>
 <div id="app">Loading…</div>
 <script>
-let S={members:[],tasks:[],chats:[],threads:[],main:{name:'Main Muse',connected:false,status:'idle',process:''},mainChats:[],dispatches:[]}, view={name:'dash'}, prefill='';
+let S={members:[],tasks:[],chats:[],threads:[],main:{name:'Main Muse',connected:false,status:'idle',process:'',museLink:'https://muse.ai'},mainChats:[],dispatches:[]}, view={name:'dash'}, prefill='';
 const app=document.getElementById('app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,method='GET',body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('Server error '+r.status));e.status=r.status;e.data=d;throw e;}return d;}
@@ -67,6 +67,9 @@ function renderError(msg){
 }
 window.renderError=renderError;
 function member(id){return S.members.find(m=>m.id===id);}
+function museLinkOf(x){const s=String((x&&x.museLink)||'').trim();return s.startsWith('https://')?s:'https://muse.ai';}
+window.openMemberMuse=id=>{window.open(museLinkOf(member(id)),'_blank','noopener');};
+window.openMainMuse=()=>{window.open(museLinkOf(S.main),'_blank','noopener');};
 function header(){return '<header><b>Team Muse Dashboard</b><span class="row" style="margin:0"><button onclick="go({name:\\'threads\\'})">Muse ↔ Muse</button><button onclick="logout()">Logout</button></span></header>';}
 window.go=v=>{view=v;render();window.scrollTo(0,0);};
 window.logout=async()=>{await api('/api/logout','POST',{});location.reload();};
@@ -111,7 +114,9 @@ function render(){
   if(view.name==='add')return renderAdd();
   if(view.name==='edit')return renderEdit();
   // dashboard
-  let h=header()+'<div class="wrap">'+mainCard()+'<div class="row" style="justify-content:space-between"><h2 style="margin:0">Meri Team ('+S.members.length+')</h2><span class="row" style="margin:0"><button class="primary" onclick="go({name:\\'add\\'})">+ Team member add karo</button><button onclick="go({name:\\'threads\\'})">Muse ko apas mein baat karwao</button></span></div>';
+  let h=header()+'<div class="wrap">'
+  +'<div class="card" style="margin-bottom:18px;border-color:#2563eb"><b>ℹ️ Muse accounts kaise khulenge?</b><div class="muted" style="margin-top:6px">Har member ka Muse usi ke browser/account mein khulta hai. Multiple accounts ke liye har member apne phone/browser mein apna Muse login rakhe, ya Chrome profiles alag alag use karein — har profile mein alag Muse account login rahega. Ye dashboard password/OTP nahi mangta.</div></div>'
+  +mainCard()+'<div class="row" style="justify-content:space-between"><h2 style="margin:0">Meri Team ('+S.members.length+')</h2><span class="row" style="margin:0"><button class="primary" onclick="go({name:\\'add\\'})">+ Team member add karo</button><button onclick="go({name:\\'threads\\'})">Muse ko apas mein baat karwao</button></span></div>';
   if(!S.members.length)h+='<p class="muted">Abhi koi member nahi. "+ Team member add karo" se pehla banda aur uska Muse account add karein.</p>';
   h+='<div class="grid">';
   for(const m of S.members){
@@ -123,7 +128,8 @@ function render(){
     for(const t of tasks){
       h+='<div class="task"><span>'+esc(t.text)+' <span class="badge">'+esc(t.status)+'</span></span><button onclick="openChat(\\''+m.id+'\\',\\'Change batao is task mein: '+esc(t.text).replace(/'/g,'')+' — \\')">💬 Chat</button></div>';
     }
-    h+='<div class="row">'
+    h+='<div class="row"><button class="primary" style="flex:1 1 100%;font-size:16px;padding:12px" onclick="openMemberMuse(\\''+m.id+'\\')">🚀 Muse kholo</button></div>'
+    +'<div class="row">'
     +'<button class="primary" onclick="openChat(\\''+m.id+'\\')">💬 Chat</button>'
     +'<button onclick="openChat(\\''+m.id+'\\',\\'Kaam samjho: \\')">Kaam samjhao</button>'
     +'<button onclick="openChat(\\''+m.id+'\\',\\'Change batao: \\')">Change batao</button>'
@@ -162,11 +168,12 @@ function renderAdd(){
   app.innerHTML=header()+'<div class="wrap" style="max-width:560px"><button onclick="go({name:\\'dash\\'})">← Back</button><h2>Team member add karo</h2>'
   +'<label>Banday ka naam</label><input id="pn"><label>Uske Muse account ka naam</label><input id="an">'
   +'<label>Role / kaam</label><input id="role" placeholder="e.g. TikTok videos">'
+  +'<label>Muse link</label><input id="mlink" value="https://muse.ai" placeholder="https://muse.ai">'
   +'<label>Abhi ka process / status</label><input id="proc" placeholder="e.g. Video render kar raha hai">'
   +'<div class="err" id="e"></div><button class="primary" onclick="addMember()">Add karo</button></div>';
 }
 window.addMember=async()=>{
-  try{await api('/api/members','POST',{personName:pn.value,accountName:an.value,role:role.value,process:proc.value,connected:true,status:'idle'});view={name:'dash'};await load();}
+  try{await api('/api/members','POST',{personName:pn.value,accountName:an.value,role:role.value,museLink:mlink.value,process:proc.value,connected:true,status:'idle'});view={name:'dash'};await load();}
   catch(e){document.getElementById('e').textContent=e.message;}
 };
 function renderEdit(){
@@ -174,12 +181,13 @@ function renderEdit(){
   app.innerHTML=header()+'<div class="wrap" style="max-width:560px"><button onclick="go({name:\\'dash\\'})">← Back</button><h2>Edit — '+esc(m.personName)+'</h2>'
   +'<label>Banday ka naam</label><input id="pn" value="'+esc(m.personName)+'"><label>Muse account naam</label><input id="an" value="'+esc(m.accountName)+'">'
   +'<label>Role / kaam</label><input id="role" value="'+esc(m.role||'')+'"><label>Status</label><input id="st" value="'+esc(m.status||'')+'">'
+  +'<label>Muse link</label><input id="mlink" value="'+esc(museLinkOf(m))+'" placeholder="https://muse.ai">'
   +'<label>Abhi ka process</label><textarea id="proc">'+esc(m.process||'')+'</textarea>'
   +'<label>Status-report token (member ka Muse/tool is se process bhej sakta hai)</label><input readonly value="'+esc(m.token)+'">'
   +'<p class="muted">POST /api/members/'+m.id+'/status &nbsp; header: x-member-token: &lt;token&gt; &nbsp; body: {"process":"...","status":"running"}</p>'
   +'<div class="row"><button class="primary" onclick="saveEdit()">Save</button><button onclick="openChat(\\''+m.id+'\\',\\'Change batao: \\')">💬 Chat / Change batao</button><button onclick="regen()">Naya token</button></div></div>';
 }
-window.saveEdit=async()=>{await api('/api/members/'+view.id,'PUT',{personName:pn.value,accountName:an.value,role:role.value,status:st.value,process:proc.value});view={name:'dash'};await load();};
+window.saveEdit=async()=>{await api('/api/members/'+view.id,'PUT',{personName:pn.value,accountName:an.value,role:role.value,status:st.value,museLink:mlink.value,process:proc.value});view={name:'dash'};await load();};
 window.regen=async()=>{await api('/api/members/'+view.id,'PUT',{regenToken:true});await load();};
 
 function renderChat(){
@@ -258,8 +266,10 @@ function mainCard(){
   +'<span class="badge on">★ MAIN</span> <b style="font-size:20px">'+esc(mn.name)+'</b>'
   +'<div style="margin:8px 0">'+statusBadge(mn)+'</div>'
   +'<div><span class="muted">Abhi process:</span><br>'+esc(mn.process||'—')+'</div>'
+  +'<div class="row"><button class="primary" style="flex:1 1 100%;font-size:16px;padding:12px" onclick="openMainMuse()">🚀 Main Muse kholo</button></div>'
   +'<div class="row"><button class="primary" onclick="go({name:\\'mainchat\\'})">💬 Main Muse se chat</button>'
   +'<button onclick="renameMain()">Naam badlo</button>'
+  +'<button onclick="editMainLink()">Muse link badlo</button>'
   +'<button onclick="toggleMainConnect()">'+(mn.connected?'Disconnect':'Connect / Login')+'</button></div>'
   +'<h3 style="margin:16px 0 6px">Main Muse ko kaho — wo aagay bhejega</h3>'
   +'<div class="row" style="margin:0 0 8px">'
@@ -295,6 +305,10 @@ window.renameMain=async()=>{
   if(n&&n.trim()){await api('/api/main','PUT',{name:n.trim()});await load();}
 };
 window.toggleMainConnect=async()=>{await api('/api/main','PUT',{connected:!(S.main||{}).connected});await load();};
+window.editMainLink=async()=>{
+  const n=prompt('Main Muse link (https:// se shuru ho):',museLinkOf(S.main));
+  if(n!==null){await api('/api/main','PUT',{museLink:n.trim()});await load();}
+};
 window.dispatchStatus=async(id,status)=>{await api('/api/dispatches/'+id,'PUT',{status});await load();};
 
 function renderMainChat(){
